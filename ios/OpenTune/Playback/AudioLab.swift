@@ -1,7 +1,7 @@
 import AVFoundation
 import MediaToolbox
 import OpenTuneCore
-import os
+import os.lock
 
 /**
  * Thread-safe bridge between the UI's Audio Lab settings and the real-time
@@ -103,9 +103,10 @@ final class AudioLab: ObservableObject {
         }
 
         let processor = AudioTapProcessor()
+        let clientPtr = Unmanaged.passRetained(processor).toOpaque()
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
-            clientInfo: Unmanaged.passRetained(processor).toOpaque(),
+            clientInfo: clientPtr,
             init: { _, clientInfo, tapStorageOut in
                 tapStorageOut.pointee = clientInfo
             },
@@ -134,17 +135,20 @@ final class AudioLab: ObservableObject {
             }
         )
 
-        var tap: Unmanaged<MTAudioProcessingTap>?
+        var tap: MTAudioProcessingTap?
         let status = MTAudioProcessingTapCreate(
             kCFAllocatorDefault,
             &callbacks,
             kMTAudioProcessingTapCreationFlag_PostEffects,
             &tap
         )
-        guard status == noErr, let tap else { return nil }
+        guard status == noErr, let tap else {
+            Unmanaged<AudioTapProcessor>.fromOpaque(clientPtr).release()
+            return nil
+        }
 
         let params = AVMutableAudioMixInputParameters(track: track)
-        params.audioTapProcessor = tap.takeRetainedValue()
+        params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
         mix.inputParameters = [params]
         return mix

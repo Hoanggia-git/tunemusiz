@@ -151,7 +151,7 @@ struct TurntableCoverView: View {
                         center: .center
                     )
                 )
-            ForEach([0.46, 0.41, 0.36, 0.31], id: \.self) { ratio in
+            ForEach([0.46, 0.41, 0.36, 0.31] as [CGFloat], id: \.self) { ratio in
                 Circle()
                     .stroke(.white.opacity(0.07), lineWidth: 0.8)
                     .frame(width: size * ratio * 2, height: size * ratio * 2)
@@ -376,7 +376,7 @@ struct IpodPlayerStage: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.18))
-                        Capsule().fill(Theme.accent).frame(width: geo.size.width * frac)
+                        Capsule().fill(Theme.accent).frame(width: geo.size.width * CGFloat(frac))
                     }
                 }
                 .frame(height: 6)

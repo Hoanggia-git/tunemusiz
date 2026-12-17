@@ -5,13 +5,14 @@ import SwiftUI
 struct OpenTuneApp: App {
     @StateObject private var library: Library
     @StateObject private var player: Player
-    @StateObject private var audioLab = AudioLab.shared
+    @StateObject private var audioLab: AudioLab
 
     init() {
         let library = Library()
         _library = StateObject(wrappedValue: library)
         let player = Player(library: library)
         _player = StateObject(wrappedValue: player)
+        _audioLab = StateObject(wrappedValue: AudioLab.shared)
         if ProcessInfo.processInfo.arguments.contains("-uiTestDemo") { player.showDemo() }
         Task {
             let lang = Locale.current.language.languageCode?.identifier ?? "en"
