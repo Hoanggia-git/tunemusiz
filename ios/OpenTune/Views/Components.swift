@@ -1,9 +1,45 @@
 import OpenTuneCore
 import SwiftUI
 
+enum AccentPalette: String, CaseIterable, Identifiable {
+    case rose
+    case mochyLavender
+    case oceanBlue
+    case mint
+    case amber
+    case monochrome
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .rose: return "NepTune Rose"
+        case .mochyLavender: return "Mochy Lavender"
+        case .oceanBlue: return "Ocean Blue"
+        case .mint: return "Mint Teal"
+        case .amber: return "Sunset Amber"
+        case .monochrome: return "Monochrome"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .rose: return Color(red: 1.0, green: 0.353, blue: 0.396)
+        case .mochyLavender: return Color(red: 0.796, green: 0.651, blue: 0.969)
+        case .oceanBlue: return Color(red: 0.388, green: 0.671, blue: 0.988)
+        case .mint: return Color(red: 0.357, green: 0.855, blue: 0.733)
+        case .amber: return Color(red: 0.980, green: 0.698, blue: 0.412)
+        case .monochrome: return Color(red: 0.86, green: 0.87, blue: 0.90)
+        }
+    }
+}
+
 enum Theme {
-    /** The app's one colour, used sparingly: button titles, credits, the selected tab, what's playing. */
-    static let accent = Color(red: 1.0, green: 0.353, blue: 0.396)
+    /** The app's chosen accent colour, read live from appearance settings. */
+    static var accent: Color {
+        let raw = UserDefaults.standard.string(forKey: "appearance.accent") ?? AccentPalette.rose.rawValue
+        return (AccentPalette(rawValue: raw) ?? .rose).color
+    }
     static let background = Color(uiColor: .systemBackground)
     /** Where a cover or a block of text will be, before it loads. */
     static let card = Color(uiColor: .tertiarySystemFill)
@@ -203,6 +239,8 @@ struct SongMenu: View {
     var queueOffset: Int?
     /** The player's own: a round button, with the sleep timer and speed in it too. */
     var inPlayer = false
+    var onOpenAudioLab: (() -> Void)? = nil
+    var onOpenCustomize: (() -> Void)? = nil
     @State private var choosingPlaylist = false
 
     var body: some View {
@@ -238,6 +276,12 @@ struct SongMenu: View {
             }
             if inPlayer {
                 Section {
+                    if let onOpenAudioLab {
+                        Button(action: onOpenAudioLab) { Label("Audio Lab (EQ & FX)", systemImage: "slider.vertical.3") }
+                    }
+                    if let onOpenCustomize {
+                        Button(action: onOpenCustomize) { Label("Player Style & Look", systemImage: "paintbrush") }
+                    }
                     SleepTimerMenu()
                     SpeedMenu()
                 }

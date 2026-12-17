@@ -14,15 +14,22 @@ struct PlayerView: View {
     @EnvironmentObject private var clock: PlaybackClock
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var library: Library
+    @EnvironmentObject private var audioLab: AudioLab
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pane = Pane.cover
     @State private var coverDrag: CGFloat = 0
+    @State private var showAudioLab = false
+    @State private var showCustomize = false
+    @AppStorage("player.style") private var styleRaw = PlayerLayoutStyle.classic.rawValue
     @AppStorage("player.background") private var background = "artwork"
+    @AppStorage("player.visualizer") private var showVisualizer = true
     @AppStorage("player.lyricsPreview") private var lyricsPreview = true
     @Namespace private var space
 
     enum Pane { case cover, lyrics, queue }
+
+    private var style: PlayerLayoutStyle { PlayerLayoutStyle(rawValue: styleRaw) ?? .classic }
 
     var body: some View {
         PaletteReader(url: player.current?.thumbnailUrl) { colors in
@@ -30,24 +37,13 @@ struct PlayerView: View {
                 backdrop(colors)
                 VStack(spacing: 0) {
                     grabber
-                    if pane == .cover {
-                        cover
-                        titleRow.padding(.top, 18)
-                        errorBanner
-                        lyricLine
-                    } else {
-                        compactHeader
-                        errorBanner
-                        Group {
-                            if pane == .lyrics { LyricsPane() } else { QueuePane() }
-                        }
-                        .frame(maxHeight: .infinity)
-                        .transition(.opacity)
+                    mainStage
+                    if !(style == .ipod && pane == .cover) {
+                        SeekBar(position: clock.position, duration: player.duration) { player.seek(to: $0) }
+                            .padding(.top, 14)
+                        transport
+                        VolumeRow()
                     }
-                    SeekBar(position: clock.position, duration: player.duration) { player.seek(to: $0) }
-                        .padding(.top, 16)
-                    transport
-                    VolumeRow()
                     bottomRow
                 }
                 .padding(.horizontal, 26)
@@ -57,6 +53,72 @@ struct PlayerView: View {
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showAudioLab) { AudioLabView() }
+        .sheet(isPresented: $showCustomize) { PlayerCustomizeSheet() }
+    }
+
+    @ViewBuilder private var mainStage: some View {
+        if pane == .lyrics {
+            compactHeader
+            errorBanner
+            LyricsPane().frame(maxHeight: .infinity).transition(.opacity)
+        } else if pane == .queue {
+            compactHeader
+            errorBanner
+            QueuePane().frame(maxHeight: .infinity).transition(.opacity)
+        } else {
+            switch style {
+            case .classic:
+                cover
+                if showVisualizer {
+                    AudioVisualizerView(playing: player.isPlaying, barCount: 28, maxHeight: 16, tint: .white)
+                        .padding(.top, 8)
+                }
+                titleRow.padding(.top, 14)
+                errorBanner
+                lyricLine
+            case .turntable:
+                TurntableCoverView(
+                    artworkUrl: player.current?.thumbnailUrl,
+                    songTitle: player.current?.title,
+                    playing: player.isPlaying,
+                    coverDrag: coverDrag,
+                    onLike: { if let s = player.current { library.toggleLike(s) } },
+                    onNext: { player.next() },
+                    onPrevious: { player.previous() },
+                    onDismiss: { dismiss() }
+                )
+                if showVisualizer {
+                    AudioVisualizerView(playing: player.isPlaying, barCount: 28, maxHeight: 16, tint: .white)
+                        .padding(.top, 6)
+                }
+                titleRow.padding(.top, 12)
+                errorBanner
+                lyricLine
+            case .poster:
+                PosterPlayerStage(
+                    showVisualizer: showVisualizer,
+                    showLyricsPreview: lyricsPreview,
+                    onOpenLyrics: { show(.lyrics) },
+                    onOpenAudioLab: { showAudioLab = true },
+                    onOpenCustomize: { showCustomize = true },
+                    onDismiss: { dismiss() }
+                )
+                errorBanner
+            case .lyrics:
+                compactHeader
+                errorBanner
+                LyricsPane().frame(maxHeight: .infinity).transition(.opacity)
+            case .ipod:
+                errorBanner
+                IpodPlayerStage(
+                    onOpenLyrics: { show(.lyrics) },
+                    onOpenQueue: { show(.queue) },
+                    onOpenAudioLab: { showAudioLab = true }
+                )
+                .frame(maxHeight: .infinity)
+            }
+        }
     }
 
     private var paneAnimation: Animation? { reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.86) }
@@ -68,6 +130,16 @@ struct PlayerView: View {
     @ViewBuilder private func backdrop(_ colors: [Color]) -> some View {
         switch background {
         case "amoled": Color.black.ignoresSafeArea()
+        case "blur":
+            ZStack {
+                Color.black
+                Artwork(url: player.current?.thumbnailUrl, size: Art.card, corner: 0)
+                    .scaleEffect(1.9)
+                    .blur(radius: 75)
+                    .opacity(0.65)
+                LinearGradient(colors: [.black.opacity(0.18), .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+            }
+            .ignoresSafeArea()
         case "gradient":
             ZStack {
                 Color.black
@@ -139,7 +211,7 @@ struct PlayerView: View {
                 .animation(.easeOut(duration: 0.3), value: song.videoId)
                 Spacer(minLength: 8)
                 likeButton(song)
-                SongMenu(song: song, inPlayer: true)
+                SongMenu(song: song, inPlayer: true, onOpenAudioLab: { showAudioLab = true }, onOpenCustomize: { showCustomize = true })
             }
         }
     }
@@ -162,7 +234,7 @@ struct PlayerView: View {
                 }
                 Spacer(minLength: 8)
                 likeButton(song)
-                SongMenu(song: song, inPlayer: true)
+                SongMenu(song: song, inPlayer: true, onOpenAudioLab: { showAudioLab = true }, onOpenCustomize: { showCustomize = true })
             }
             .padding(.top, 6)
             .padding(.bottom, 12)
@@ -247,17 +319,42 @@ struct PlayerView: View {
         .padding(.vertical, 10)
     }
 
-    /** Lyrics, AirPlay and the queue; the open pane's button lit. */
+    /** Lyrics, Audio Lab, AirPlay, Customize Style and the queue; the open pane's button lit. */
     private var bottomRow: some View {
         HStack {
             paneButton(.lyrics, "quote.bubble", "Lyrics")
             Spacer()
+            sheetButton(icon: "slider.vertical.3", active: audioLab.config.hasActiveDSP || player.speed != 1, label: "Audio Lab") {
+                showAudioLab = true
+            }
+            Spacer()
             AirPlayButton().frame(width: 44, height: 40).accessibilityLabel("AirPlay")
+            Spacer()
+            sheetButton(icon: "paintbrush", active: style != .classic, label: "Customize player") {
+                showCustomize = true
+            }
             Spacer()
             paneButton(.queue, "list.bullet", "Queue")
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 12)
         .padding(.top, 14)
+    }
+
+    private func sheetButton(icon: String, active: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(active ? Theme.accent : Color.white.opacity(0.7))
+                .frame(width: 42, height: 36)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.white.opacity(0.16))
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable(0.9))
+        .accessibilityLabel(label)
     }
 
     private func paneButton(_ p: Pane, _ icon: String, _ label: String) -> some View {

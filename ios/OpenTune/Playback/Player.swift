@@ -62,6 +62,9 @@ final class Player: ObservableObject {
     @Published private(set) var sleepAtSongEnd = false
     @Published var autoplay = true
     @Published private(set) var shuffled = false
+    @Published private(set) var currentStreamIsHLS = false
+    @Published private(set) var currentStreamSource: String?
+    @Published private(set) var isAudioLabAttached = false
 
     var current: Song? { queue.indices.contains(index) ? queue[index] : nil }
     var upNext: ArraySlice<Song> { queue.indices.contains(index + 1) ? queue[(index + 1)...] : [] }
@@ -97,6 +100,9 @@ final class Player: ObservableObject {
     /** The song's loudness level, and the sleep timer's fade on top of it. */
     private var baseVolume: Float = 1
     private var fade: Float = 1
+    private var currentLoudnessDb: Double?
+    private var fadeTask: Task<Void, Never>?
+    private var mixTask: Task<Void, Never>?
 
     nonisolated private static var savedSpeed: Float {
         let v = UserDefaults.standard.float(forKey: "player.speed")
@@ -205,14 +211,81 @@ final class Player: ObservableObject {
     // MARK: Transport
 
     func toggle() {
-        if isPlaying { player.pause() } else {
+        if isPlaying { pause() } else {
             // A timer that ran out while paused doesn't stop the music the moment it starts again.
             if let sleepAt, sleepAt.timeIntervalSinceNow <= 0 { sleep(inMinutes: nil) }
-            if player.currentItem == nil || error != nil { retry() } else { player.play() }
+            if player.currentItem == nil || error != nil { retry() } else { resumeWithFade() }
         }
     }
 
-    func pause() { player.pause() }
+    func pause() {
+        fadeTask?.cancel()
+        guard AudioLab.shared.config.smoothFade, player.rate > 0 else {
+            player.pause()
+            return
+        }
+        fadeTask = Task { [weak self] in
+            guard let self else { return }
+            for step in stride(from: Float(0.75), through: 0.0, by: -0.25) {
+                if Task.isCancelled { return }
+                self.fade = step
+                self.applyVolume()
+                try? await Task.sleep(nanoseconds: 35_000_000)
+            }
+            if !Task.isCancelled {
+                self.player.pause()
+                self.fade = 1
+                self.applyVolume()
+            }
+        }
+    }
+
+    private func resumeWithFade() {
+        fadeTask?.cancel()
+        guard AudioLab.shared.config.smoothFade else {
+            fade = 1
+            applyVolume()
+            player.play()
+            return
+        }
+        fade = 0.05
+        applyVolume()
+        player.play()
+        fadeTask = Task { [weak self] in
+            guard let self else { return }
+            for step in [Float(0.35), 0.65, 0.85, 1.0] {
+                if Task.isCancelled { return }
+                try? await Task.sleep(nanoseconds: 35_000_000)
+                if Task.isCancelled { return }
+                self.fade = step
+                self.applyVolume()
+            }
+        }
+    }
+
+    func setSpeed(_ value: Float, keepPitch keep: Bool) {
+        let clamped = min(2.0, max(0.5, value))
+        if keepPitch != keep { keepPitch = keep }
+        speed = clamped
+    }
+
+    func refreshAudioMix() {
+        setLoudness(currentLoudnessDb)
+        guard let item = player.currentItem else { return }
+        mixTask?.cancel()
+        if currentStreamIsHLS || !AudioLab.shared.config.hasActiveDSP {
+            item.audioMix = nil
+            isAudioLabAttached = false
+            return
+        }
+        let asset = item.asset
+        mixTask = Task { [weak self] in
+            let mix = await AudioLab.makeAudioMix(for: asset, isHLS: false)
+            guard !Task.isCancelled, let self, self.player.currentItem === item else { return }
+            item.audioMix = mix
+            self.isAudioLabAttached = mix != nil
+        }
+    }
 
     /**
      * For the screenshot tests (launched with `-uiTestDemo`): a real song from a
@@ -279,17 +352,22 @@ final class Player: ObservableObject {
             beginListen(song)
         }
         loadTask?.cancel()
+        mixTask?.cancel()
         error = nil
         countedPlay = false
         position = at ?? 0
         duration = Double(song.durationMs) / 1000
         isBuffering = true
+        currentStreamIsHLS = false
+        currentStreamSource = nil
+        isAudioLabAttached = false
         player.pause()
         player.replaceCurrentItem(with: nil)
         updateNowPlaying()
         loadLyrics(for: song)
         // A saved song plays from its file, with or without the network.
         if let offline = library.offline(song.videoId) {
+            currentStreamSource = "Offline"
             let item = AVPlayerItem(url: offline.url)
             setLoudness(offline.loudnessDb)
             start(item, playing: play, at: at)
@@ -311,6 +389,8 @@ final class Player: ObservableObject {
                 let stream = try await Innertube.shared.stream(song.videoId, skipping: tried)
                 guard !Task.isCancelled, let self, self.current?.videoId == song.videoId else { return }
                 self.triedSources.insert(stream.source)
+                self.currentStreamIsHLS = stream.isHLS
+                self.currentStreamSource = stream.source
                 var options: [String: Any] = [:]
                 if let ua = stream.userAgent { options[AVURLAssetHTTPUserAgentKey] = ua }
                 let asset = AVURLAsset(url: stream.url, options: options)
@@ -374,12 +454,19 @@ final class Player: ObservableObject {
         item.audioTimePitchAlgorithm = pitchAlgorithm
         observe(item)
         player.replaceCurrentItem(with: item)
+        refreshAudioMix()
         if let resumeAt { player.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600)) }
         if playing { player.play() } else { isBuffering = false }
     }
 
     /** YouTube's loudness measure: loud masters come down, as on Android. */
     private func setLoudness(_ db: Double?) {
+        currentLoudnessDb = db
+        guard AudioLab.shared.config.loudnessNormalization else {
+            baseVolume = 1
+            applyVolume()
+            return
+        }
         baseVolume = db.map { Float(min(1, pow(10, -max(0, $0) / 20))) } ?? 1
         applyVolume()
     }

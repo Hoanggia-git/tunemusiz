@@ -5,6 +5,7 @@ import SwiftUI
 struct OpenTuneApp: App {
     @StateObject private var library: Library
     @StateObject private var player: Player
+    @StateObject private var audioLab = AudioLab.shared
 
     init() {
         let library = Library()
@@ -28,7 +29,7 @@ struct OpenTuneApp: App {
                 .environmentObject(library)
                 .environmentObject(player)
                 .environmentObject(player.clock)
-                .tint(Theme.accent)
+                .environmentObject(audioLab)
         }
     }
 }
