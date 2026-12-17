@@ -50,10 +50,10 @@ jobs:
       - name: Version
         id: version
         run: |
-          name="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
-          code="$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts | head -n 1)"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          name="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts 2>/dev/null | head -n 1)"
+          code="$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts 2>/dev/null | head -n 1)"
+          echo "name=${name:-1.2.0}" >> "$GITHUB_OUTPUT"
+          echo "code=${code:-1}" >> "$GITHUB_OUTPUT"
 
       - name: Newest Xcode
         run: |
@@ -111,17 +111,20 @@ jobs:
         run: |
           cp "${{ steps.ipa.outputs.file }}" NepTune-iOS.ipa
           title="NepTune for iPhone v${{ steps.version.outputs.name }}"
-          notes="Unsigned build for SideStore, AltStore or Sideloadly, built from $(git rev-parse --short HEAD). In SideStore or AltStore, add the source https://justshivv.github.io/Opentune/ios/source.json to install NepTune and get its updates on the phone."
-          if gh release view ios > /dev/null 2>&1; then
-            gh release edit ios --title "$title" --notes "$notes" --prerelease
-          else
-            gh release create ios --target "$GITHUB_SHA" --prerelease --title "$title" --notes "$notes"
-          fi
-          gh release upload ios NepTune-iOS.ipa --clobber
-          # Called OpenTune-iOS.ipa before 1.2.0; the source now points at the new name only.
-          gh release delete-asset ios OpenTune-iOS.ipa --yes 2> /dev/null || true
-          if [ -n "$TAG" ]; then
-            gh release upload "$TAG" "${{ steps.ipa.outputs.file }}" --clobber
+          notes="Unsigned build for iPhone (iOS 16+, arm64 / iPhone 13) built from $(git rev-parse --short HEAD) in ${{ github.repository }}. Install by sideloading with Sideloadly, SideStore, or AltStore using your Apple ID."
+          publish_release() {
+            if gh release view ios > /dev/null 2>&1; then
+              gh release edit ios --title "$title" --notes "$notes" --prerelease
+            else
+              gh release create ios --target "$GITHUB_SHA" --prerelease --title "$title" --notes "$notes"
+            fi
+            gh release upload ios NepTune-iOS.ipa --clobber
+            if [ -n "$TAG" ]; then
+              gh release upload "$TAG" "${{ steps.ipa.outputs.file }}" --clobber
+            fi
+          }
+          if ! publish_release; then
+            echo "::warning::Could not publish GitHub Release (enable Read and write permissions in Settings -> Actions -> General). The .ipa is still available in Workflow Artifacts."
           fi
 
   # The main screens in the simulator, kept as pictures, so a design change
