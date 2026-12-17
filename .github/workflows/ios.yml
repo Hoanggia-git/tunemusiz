@@ -84,7 +84,11 @@ jobs:
             build > build.log 2>&1 && status=0 || status=$?
           grep -E "error:|BUILD (SUCCEEDED|FAILED)" build.log || true
           # A failed build still leaves a partial .app behind, so the result is what counts.
-          if [ "$status" -ne 0 ] || ! grep -q "BUILD SUCCEEDED" build.log; then tail -n 80 build.log; exit 1; fi
+          if [ "$status" -ne 0 ] || ! grep -q "BUILD SUCCEEDED" build.log; then
+            grep -m 25 "error:" build.log | while IFS= read -r line; do echo "::error::$line"; done || true
+            tail -n 80 build.log
+            exit 1
+          fi
           test -x build/Build/Products/Release-iphoneos/OpenTune.app/OpenTune
 
       - name: Package .ipa

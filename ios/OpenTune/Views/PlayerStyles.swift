@@ -528,7 +528,7 @@ struct IpodPlayerStage: View {
                     .foregroundStyle(Color(white: 0.48))
                     .padding(.top, 18)
                 Spacer()
-                Button(action: player.toggle) {
+                Button { player.toggle() } label: {
                     Image(systemName: "playpause.fill")
                         .font(.caption2)
                         .foregroundStyle(Color(white: 0.48))
@@ -622,8 +622,8 @@ struct BedsideClockStage: View {
     private func analogClock(date: Date) -> some View {
         let cal = Calendar.current
         let sec = Double(cal.component(.second, from: date))
-        let min = Double(cal.component(.minute, from: date)) + sec / 60.0
-        let hr = Double(cal.component(.hour, from: date) % 12) + min / 60.0
+        let minute = Double(cal.component(.minute, from: date)) + sec / 60.0
+        let hr = Double(cal.component(.hour, from: date) % 12) + minute / 60.0
 
         return ZStack {
             Circle().fill(Color.black.opacity(0.45))
@@ -644,7 +644,7 @@ struct BedsideClockStage: View {
                 .fill(.white.opacity(0.85))
                 .frame(width: 2.5, height: 68)
                 .offset(y: -34)
-                .rotationEffect(.degrees(min * 6.0))
+                .rotationEffect(.degrees(minute * 6.0))
             Circle().fill(.white).frame(width: 8, height: 8)
         }
         .overlay(Circle().stroke(.white.opacity(0.14), lineWidth: 1))
