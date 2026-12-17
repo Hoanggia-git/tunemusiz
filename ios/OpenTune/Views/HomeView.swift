@@ -16,17 +16,17 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 30) {
-                let top = featured
-                if let top {
-                    featuredRow(top).transition(.opacity)
+            LazyVStack(alignment: .leading, spacing: 28) {
+                if let hero = featured?.items.first(where: { $0.browseId != nil }) {
+                    HeroSpotlightCard(item: hero) { open(hero, songs: nil) }
+                        .accessibilityIdentifier("shelfCard")
                 }
-                if !library.recent.isEmpty {
-                    shelf(HomeShelf(title: "Recently Played", items: library.recent.map {
-                        ShelfItem(title: $0.title, subtitle: $0.artist, thumbnailUrl: $0.thumbnailUrl, videoId: $0.videoId, browseId: nil, explicit: $0.isExplicit == true)
-                    }), songs: library.recent)
+                if let top = featured, top.items.filter({ $0.browseId != nil }).count > 1 {
+                    let rest = Array(top.items.filter { $0.browseId != nil }.dropFirst())
+                    shelf(HomeShelf(title: top.title, items: rest, strapline: top.strapline))
                 }
-                ForEach(shelves.filter { $0.id != top?.id }) { s in
+                recentlyPlayedRow
+                ForEach(shelves.filter { $0.id != featured?.id }) { s in
                     if Self.isSongShelf(s) { songShelf(s) } else { shelf(s) }
                 }
                 if loading && shelves.isEmpty {
@@ -54,7 +54,40 @@ struct HomeView: View {
         .task { if shelves.isEmpty { await load() } }
     }
 
-    /** The first shelf of albums or playlists, shown large at the top. */
+    private var recentlyPlayedRow: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Recently Played")
+                .padding(.horizontal)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    Button { openRoute?(.library(.liked)) } label: {
+                        LikedShortcutTile(count: library.liked.count)
+                    }
+                    .buttonStyle(.pressable)
+                    ForEach(library.recent) { song in
+                        Button { player.play([song]) } label: {
+                            ShelfCard(item: ShelfItem(
+                                title: song.title,
+                                subtitle: song.artist,
+                                thumbnailUrl: song.thumbnailUrl,
+                                videoId: song.videoId,
+                                browseId: nil,
+                                explicit: song.isExplicit == true
+                            ))
+                        }
+                        .buttonStyle(.pressable)
+                        .accessibilityIdentifier("shelfCard")
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 6)
+                .scrollTargetLayoutIfAvailable()
+            }
+            .pagingIfAvailable()
+        }
+    }
+
+    /** The first shelf of albums or playlists, shown as hero at the top. */
     private var featured: HomeShelf? {
         shelves.first { !Self.isSongShelf($0) && $0.items.contains { $0.browseId != nil } }
     }
@@ -157,6 +190,98 @@ struct HomeView: View {
             shelves += page.shelves.filter { s in !shelves.contains { $0.title == s.title } }
             continuation = page.continuation
         }
+    }
+}
+
+/**
+ * Mochy Hero Spotlight banner (Screenshot 4 left): full-width dark-faded artwork
+ * with subtitle, bold headline and a frosted "View ->" pill button.
+ */
+private struct HeroSpotlightCard: View {
+    let item: ShelfItem
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .bottomLeading) {
+                Artwork(url: item.thumbnailUrl, size: Art.header, corner: 0)
+                    .frame(height: 310)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                    .overlay(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black.opacity(0.15), location: 0),
+                                .init(color: .black.opacity(0.45), location: 0.55),
+                                .init(color: Theme.background, location: 1.0),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                VStack(alignment: .leading, spacing: 8) {
+                    if !item.subtitle.isEmpty {
+                        Text(item.subtitle)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .lineLimit(1)
+                    }
+                    Text(item.title)
+                        .font(.system(size: 26, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text("View")
+                        Image(systemName: "arrow.right")
+                    }
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(.white.opacity(0.92)))
+                    .padding(.top, 4)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 18)
+            }
+        }
+        .buttonStyle(.pressable(0.98))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/** Glowing Mochy-style "Liked" shortcut card in Recently Played (Screenshot 4). */
+private struct LikedShortcutTile: View {
+    let count: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: Metrics.shelfCorner, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.36, green: 0.52, blue: 0.78), Color(red: 0.12, green: 0.18, blue: 0.32)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "heart")
+                    .font(.system(size: 42, weight: .medium))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: Metrics.shelfCard, height: Metrics.shelfCard)
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+
+            Text("Liked")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(Color.primary)
+                .lineLimit(1)
+            Text(songCount(count))
+                .font(.footnote)
+                .foregroundStyle(Theme.subtle)
+                .lineLimit(1)
+        }
+        .frame(width: Metrics.shelfCard, alignment: .leading)
     }
 }
 

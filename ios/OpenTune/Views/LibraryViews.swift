@@ -18,21 +18,36 @@ enum LibrarySection: String, CaseIterable, Hashable {
     }
 }
 
-/** Library: its parts as a list, then what was added lately as a grid. */
+/** Library: Mochy-style Listening Time + Recap banner, 2x2 Bento stats grid, and Recently Added. */
 struct LibraryView: View {
     @EnvironmentObject private var library: Library
+    @State private var showRecap = false
+
+    private var bentoSections: [LibrarySection] { [.liked, .playlists, .albums, .downloads] }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(spacing: 0) {
-                    ForEach(LibrarySection.allCases, id: \.self) { section in
-                        NavigationLink(value: Route.library(section)) { row(section) }
-                            .buttonStyle(RowButtonStyle())
-                            .accessibilityIdentifier(section.rawValue)
+            VStack(alignment: .leading, spacing: 16) {
+                listeningStatsCard
+                    .padding(.horizontal)
+                    .padding(.top, 6)
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(bentoSections, id: \.self) { section in
+                        NavigationLink(value: Route.library(section)) {
+                            bentoCard(section)
+                        }
+                        .buttonStyle(.pressable(0.97))
+                        .accessibilityIdentifier(section.rawValue)
                     }
                 }
                 .padding(.horizontal)
+
+                NavigationLink(value: Route.library(.history)) { row(.history) }
+                    .buttonStyle(RowButtonStyle())
+                    .accessibilityIdentifier(LibrarySection.history.rawValue)
+                    .padding(.horizontal)
+
                 recentlyAdded
             }
             .padding(.bottom, 24)
@@ -44,6 +59,99 @@ struct LibraryView: View {
                 NavigationLink(value: Route.settings) { Image(systemName: "gearshape") }
                     .accessibilityLabel("Settings")
             }
+        }
+        .sheet(isPresented: $showRecap) { ListeningRecapSheet() }
+    }
+
+    private var totalListeningLabel: (hours: Int, mins: Int) {
+        let totalMs = library.listens.reduce(Int64(0)) { acc, r in
+            let ms = r.listenedMs ?? r.song.durationMs
+            return acc + (ms > 0 ? ms : r.song.durationMs)
+        }
+        let totalMin = Int(totalMs / 60_000)
+        return (totalMin / 60, totalMin % 60)
+    }
+
+    private var listeningStatsCard: some View {
+        let t = totalListeningLabel
+        return Button { showRecap = true } label: {
+            HStack(alignment: .center, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text("\(t.hours)").font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
+                        Text("h").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.subtle)
+                        Text("\(t.mins)").font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit()).padding(.leading, 4)
+                        Text("m").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.subtle)
+                    }
+                    .foregroundStyle(Color.primary)
+                    Text("Total listening time · View Recap >")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.subtle)
+                }
+                Spacer()
+                Image(systemName: "sparkles")
+                    .font(.title2)
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 46, height: 46)
+                    .background(Circle().fill(Theme.accent.opacity(0.14)))
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.7)
+            )
+        }
+        .buttonStyle(.pressable(0.98))
+    }
+
+    private func bentoCard(_ section: LibrarySection) -> some View {
+        let count = sectionCount(section)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: section.icon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 30, height: 30)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.accent.opacity(0.14)))
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(uiColor: .tertiaryLabel))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(count)")
+                    .font(.title2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(Color.primary)
+                Text(section.title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.subtle)
+                    .lineLimit(1)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color(uiColor: .secondarySystemGroupedBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 0.7)
+        )
+    }
+
+    private func sectionCount(_ section: LibrarySection) -> Int {
+        switch section {
+        case .liked: return library.liked.count
+        case .playlists: return library.playlists.count
+        case .albums: return library.saved.count
+        case .downloads: return library.downloads.count
+        case .history: return library.historyCount
         }
     }
 
@@ -367,6 +475,130 @@ struct LocalPlaylistView: View {
                 .padding(.bottom, 6)
                 .disabled(p.songs.isEmpty)
                 .opacity(p.songs.isEmpty ? 0.5 : 1)
+        }
+    }
+}
+
+/** Mochy-style Listening Recap card (Screenshot 6 left): top artists & songs on a vibrant gradient. */
+struct ListeningRecapSheet: View {
+    @EnvironmentObject private var library: Library
+    @EnvironmentObject private var player: Player
+    @Environment(\.dismiss) private var dismiss
+
+    private var topArtists: [(name: String, count: Int, artwork: String?)] {
+        var counts: [String: (count: Int, artwork: String?)] = [:]
+        for r in library.listens where !r.song.artist.isEmpty {
+            let cur = counts[r.song.artist]
+            counts[r.song.artist] = ((cur?.count ?? 0) + 1, cur?.artwork ?? r.song.thumbnailUrl)
+        }
+        return counts.map { ($0.key, $0.value.count, $0.value.artwork) }
+            .sorted { $0.count > $1.count }
+            .prefix(3)
+            .map { $0 }
+    }
+
+    private var topSongs: [(song: Song, count: Int)] {
+        var counts: [String: (song: Song, count: Int)] = [:]
+        for r in library.listens {
+            let cur = counts[r.song.videoId]
+            counts[r.song.videoId] = (r.song, (cur?.count ?? 0) + 1)
+        }
+        return counts.values.sorted { $0.count > $1.count }.prefix(5).map { $0 }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.45, green: 0.16, blue: 0.58),
+                        Color(red: 0.24, green: 0.14, blue: 0.46),
+                        Color(red: 0.08, green: 0.12, blue: 0.28),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .ignoresSafeArea()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Again\nand\nagain")
+                                    .font(.system(size: 36, weight: .black, design: .rounded))
+                                    .foregroundStyle(.white)
+                                Text("Your top artists & tracks on this iPhone")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.white.opacity(0.75))
+                            }
+                            Spacer()
+                            VStack(spacing: 12) {
+                                ForEach(Array(topArtists.enumerated()), id: \.offset) { _, a in
+                                    VStack(spacing: 4) {
+                                        Artwork(url: a.artwork, size: Art.card, corner: 0, circle: true)
+                                            .frame(width: 72, height: 72)
+                                            .overlay(Circle().stroke(.white.opacity(0.45), lineWidth: 1.5))
+                                        Text(a.name)
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                            .frame(width: 84)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.top, 12)
+
+                        if !topSongs.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("On Repeat")
+                                    .font(.title3.weight(.bold))
+                                    .foregroundStyle(.white)
+                                ForEach(Array(topSongs.enumerated()), id: \.element.song.videoId) { idx, entry in
+                                    Button {
+                                        player.play(topSongs.map(\.song), from: idx)
+                                        dismiss()
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Text("\(idx + 1)")
+                                                .font(.headline.monospacedDigit())
+                                                .foregroundStyle(.white.opacity(0.7))
+                                                .frame(width: 22)
+                                            Artwork(url: entry.song.thumbnailUrl, size: Art.row, corner: 8)
+                                                .frame(width: 46, height: 46)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(entry.song.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                                                Text("\(entry.song.artist) · \(entry.count) plays").font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                                            }
+                                            Spacer()
+                                        }
+                                        .padding(10)
+                                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.12)))
+                                    }
+                                    .buttonStyle(.pressable(0.98))
+                                }
+                            }
+                        } else {
+                            Text("Play a few songs and your Listening Recap will appear here.")
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.75))
+                                .padding()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.1)))
+                        }
+                    }
+                    .padding(20)
+                }
+            }
+            .navigationTitle("Recap")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .foregroundStyle(.white)
+                }
+            }
         }
     }
 }

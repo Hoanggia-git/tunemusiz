@@ -25,6 +25,7 @@ struct PlayerView: View {
     @AppStorage("player.background") private var background = "artwork"
     @AppStorage("player.visualizer") private var showVisualizer = true
     @AppStorage("player.lyricsPreview") private var lyricsPreview = true
+    @AppStorage("player.coverRounding") private var coverRounding = 0.0
     @Namespace private var space
 
     enum Pane { case cover, lyrics, queue }
@@ -69,12 +70,23 @@ struct PlayerView: View {
         } else {
             switch style {
             case .classic:
-                cover
+                MochyMainArtworkStage(
+                    artworkUrl: player.current?.thumbnailUrl,
+                    songTitle: player.current?.title,
+                    playing: player.isPlaying,
+                    coverRounding: coverRounding,
+                    coverDrag: coverDrag,
+                    onLike: { if let s = player.current { library.toggleLike(s) } },
+                    onNext: { player.next() },
+                    onPrevious: { player.previous() },
+                    onDismiss: { dismiss() }
+                )
+                .padding(.top, 4)
                 if showVisualizer {
-                    AudioVisualizerView(playing: player.isPlaying, barCount: 28, maxHeight: 16, tint: .white)
-                        .padding(.top, 8)
+                    AudioVisualizerView(playing: player.isPlaying, barCount: 28, maxHeight: 14, tint: .white)
+                        .padding(.top, 6)
                 }
-                titleRow.padding(.top, 14)
+                titleRow.padding(.top, 12)
                 errorBanner
                 lyricLine
             case .turntable:
@@ -89,7 +101,7 @@ struct PlayerView: View {
                     onDismiss: { dismiss() }
                 )
                 if showVisualizer {
-                    AudioVisualizerView(playing: player.isPlaying, barCount: 28, maxHeight: 16, tint: .white)
+                    AudioVisualizerView(playing: player.isPlaying, barCount: 28, maxHeight: 14, tint: .white)
                         .padding(.top, 6)
                 }
                 titleRow.padding(.top, 12)
@@ -98,7 +110,7 @@ struct PlayerView: View {
             case .poster:
                 PosterPlayerStage(
                     showVisualizer: showVisualizer,
-                    showLyricsPreview: lyricsPreview,
+                    coverRounding: coverRounding,
                     onOpenLyrics: { show(.lyrics) },
                     onOpenAudioLab: { showAudioLab = true },
                     onOpenCustomize: { showCustomize = true },
@@ -109,6 +121,12 @@ struct PlayerView: View {
                 compactHeader
                 errorBanner
                 LyricsPane().frame(maxHeight: .infinity).transition(.opacity)
+            case .bedside:
+                errorBanner
+                BedsideClockStage(
+                    onOpenAudioLab: { showAudioLab = true },
+                    onOpenCustomize: { showCustomize = true }
+                )
             case .ipod:
                 errorBanner
                 IpodPlayerStage(
@@ -198,13 +216,25 @@ struct PlayerView: View {
         .padding(.vertical, 6)
     }
 
-    /** Title in bold and artist under it, like and "…" in round buttons beside them. */
+    /** Title in bold with format pill badge (Mochy style) and artist under it, like and "…" on the right. */
     @ViewBuilder private var titleRow: some View {
         if let song = player.current {
             HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(song.title).font(.title3.weight(.semibold)).lineLimit(1)
-                    SubtitleLine(text: song.artist, explicit: song.isExplicit == true, font: .title3)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 7) {
+                        Text(song.title).font(.title3.weight(.bold)).lineLimit(1)
+                        if let badge = player.streamFormatBadge {
+                            Text(badge)
+                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.white.opacity(0.85))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Capsule().fill(.white.opacity(0.12)))
+                                .overlay(Capsule().stroke(.white.opacity(0.24), lineWidth: 0.7))
+                                .fixedSize()
+                        }
+                    }
+                    SubtitleLine(text: song.artist, explicit: song.isExplicit == true, font: .subheadline)
                 }
                 .id(song.videoId)
                 .transition(.opacity.combined(with: .offset(y: 6)))
@@ -319,25 +349,40 @@ struct PlayerView: View {
         .padding(.vertical, 10)
     }
 
-    /** Lyrics, Audio Lab, AirPlay, Customize Style and the queue; the open pane's button lit. */
+    /** Mochy floating glass dock: Audio Lab pill on left; Lyrics, Styles, AirPlay and Queue on right. */
     private var bottomRow: some View {
-        HStack {
-            paneButton(.lyrics, "quote.bubble", "Lyrics")
-            Spacer()
-            sheetButton(icon: "slider.vertical.3", active: audioLab.config.hasActiveDSP || player.speed != 1, label: "Audio Lab") {
-                showAudioLab = true
+        HStack(spacing: 10) {
+            Button { showAudioLab = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "slider.vertical.3").font(.system(size: 13, weight: .semibold))
+                    Text(audioLab.config.hasActiveDSP ? "Audio Lab · ON" : "Audio Lab")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(audioLab.config.hasActiveDSP || player.speed != 1 ? Theme.accent : .white.opacity(0.88))
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(Capsule().fill(.white.opacity(0.14)))
+                .overlay(Capsule().stroke(.white.opacity(0.22), lineWidth: 0.7))
             }
-            Spacer()
-            AirPlayButton().frame(width: 44, height: 40).accessibilityLabel("AirPlay")
-            Spacer()
-            sheetButton(icon: "paintbrush", active: style != .classic, label: "Customize player") {
-                showCustomize = true
+            .buttonStyle(.pressable(0.94))
+            .accessibilityLabel("Audio Lab")
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 2) {
+                AirPlayButton().frame(width: 36, height: 34).accessibilityLabel("AirPlay")
+                sheetButton(icon: "paintbrush", active: style != .classic, label: "Customize player") {
+                    showCustomize = true
+                }
+                paneButton(.lyrics, "quote.bubble", "Lyrics")
+                paneButton(.queue, "list.bullet", "Queue")
             }
-            Spacer()
-            paneButton(.queue, "list.bullet", "Queue")
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(.white.opacity(0.12)))
+            .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 0.7))
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 14)
+        .padding(.top, 12)
     }
 
     private func sheetButton(icon: String, active: Bool, label: String, action: @escaping () -> Void) -> some View {

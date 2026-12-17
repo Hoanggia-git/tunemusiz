@@ -64,6 +64,7 @@ final class Player: ObservableObject {
     @Published private(set) var shuffled = false
     @Published private(set) var currentStreamIsHLS = false
     @Published private(set) var currentStreamSource: String?
+    @Published private(set) var streamFormatBadge: String?
     @Published private(set) var isAudioLabAttached = false
 
     var current: Song? { queue.indices.contains(index) ? queue[index] : nil }
@@ -360,6 +361,7 @@ final class Player: ObservableObject {
         isBuffering = true
         currentStreamIsHLS = false
         currentStreamSource = nil
+        streamFormatBadge = nil
         isAudioLabAttached = false
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -368,6 +370,7 @@ final class Player: ObservableObject {
         // A saved song plays from its file, with or without the network.
         if let offline = library.offline(song.videoId) {
             currentStreamSource = "Offline"
+            streamFormatBadge = "OFFLINE · M4A"
             let item = AVPlayerItem(url: offline.url)
             setLoudness(offline.loudnessDb)
             start(item, playing: play, at: at)
@@ -391,6 +394,13 @@ final class Player: ObservableObject {
                 self.triedSources.insert(stream.source)
                 self.currentStreamIsHLS = stream.isHLS
                 self.currentStreamSource = stream.source
+                if stream.isHLS {
+                    self.streamFormatBadge = "HLS · AAC"
+                } else if let bps = stream.bitrate, bps > 0 {
+                    self.streamFormatBadge = "AAC · \(bps / 1000) kbps"
+                } else {
+                    self.streamFormatBadge = "AAC · 44.1 kHz"
+                }
                 var options: [String: Any] = [:]
                 if let ua = stream.userAgent { options[AVURLAssetHTTPUserAgentKey] = ua }
                 let asset = AVURLAsset(url: stream.url, options: options)

@@ -57,4 +57,33 @@ final class AudioDSPTests: XCTestCase {
         config.bandGains = EqPreset.pop.gains
         XCTAssertEqual(config.matchingPresetId, EqPreset.pop.id)
     }
+
+    func testStereoReverbProducesTailWithoutOverflow() {
+        let chain = AudioDSPChain()
+        var config = AudioLabConfig.default
+        config.enabled = true
+        config.reverbPreset = .plate
+        config.reverbMix = 0.5
+        config.reverbRoomSize = 0.8
+        chain.configure(sampleRate: 44100, config: config)
+
+        let frames = 4096
+        var left = [Float](repeating: 0, count: frames)
+        var right = [Float](repeating: 0, count: frames)
+        left[0] = 0.9
+        right[0] = 0.9
+
+        left.withUnsafeMutableBufferPointer { lBuf in
+            right.withUnsafeMutableBufferPointer { rBuf in
+                chain.processStereo(left: lBuf.baseAddress!, right: rBuf.baseAddress!, frames: frames)
+            }
+        }
+
+        let tailEnergy = left[1500..<3500].reduce(Float(0)) { $0 + abs($1) }
+        XCTAssertGreaterThan(tailEnergy, 0.01)
+        for sample in left + right {
+            XCTAssertFalse(sample.isNaN)
+            XCTAssertLessThanOrEqual(abs(sample), 1.0)
+        }
+    }
 }

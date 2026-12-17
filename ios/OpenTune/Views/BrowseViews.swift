@@ -236,29 +236,63 @@ struct ArtistView: View {
     private func header(_ page: ArtistPage) -> some View {
         ZStack(alignment: .bottomLeading) {
             Artwork(url: page.thumbnailUrl, size: Art.header, corner: 0)
-                .frame(height: 380).frame(maxWidth: .infinity).clipped()
-                .overlay(LinearGradient(colors: [.black.opacity(0.25), .clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom))
-            HStack(alignment: .bottom, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(page.name ?? "").font(.largeTitle.bold()).foregroundStyle(.white).lineLimit(2)
-                        .accessibilityAddTraits(.isHeader)
-                    if let listeners = page.monthlyListenerCount ?? page.subscriberCountText {
-                        Text(listeners).font(.subheadline).foregroundStyle(.white.opacity(0.8))
-                    }
+                .frame(height: 390).frame(maxWidth: .infinity).clipped()
+                .overlay(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.25), location: 0),
+                            .init(color: .black.opacity(0.35), location: 0.55),
+                            .init(color: Theme.background, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            VStack(alignment: .leading, spacing: 10) {
+                Artwork(url: page.thumbnailUrl, size: Art.card, corner: 0, circle: true)
+                    .frame(width: 72, height: 72)
+                    .overlay(Circle().stroke(.white.opacity(0.28), lineWidth: 1.5))
+                    .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+
+                Text((page.name ?? "").uppercased())
+                    .font(.system(size: 30, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+
+                if let listeners = page.monthlyListenerCount ?? page.subscriberCountText {
+                    Text(listeners).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.78))
                 }
-                Spacer(minLength: 0)
+
                 if !page.songs.isEmpty {
-                    Button { player.play(page.songs) } label: {
-                        Image(systemName: "play.fill").font(.title3).foregroundStyle(.white)
-                            .frame(width: 50, height: 50)
-                            .background(Theme.accent, in: Circle())
-                            .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+                    HStack(spacing: 10) {
+                        Button { player.play(page.songs) } label: {
+                            Label("Play", systemImage: "play.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 20)
+                                .frame(height: 40)
+                                .background(Capsule().fill(.white.opacity(0.92)))
+                        }
+                        .buttonStyle(.pressable(0.94))
+                        .accessibilityLabel("Play top songs")
+
+                        Button { player.playShuffled(page.songs) } label: {
+                            Image(systemName: "shuffle")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 40, height: 40)
+                                .background(Circle().fill(.white.opacity(0.18)))
+                                .overlay(Circle().stroke(.white.opacity(0.22), lineWidth: 0.7))
+                        }
+                        .buttonStyle(.pressable(0.92))
+                        .accessibilityLabel("Shuffle")
                     }
-                    .buttonStyle(.pressable(0.9))
-                    .accessibilityLabel("Play top songs")
+                    .padding(.top, 2)
                 }
             }
-            .padding()
+            .padding(.horizontal, 18)
+            .padding(.bottom, 16)
         }
     }
 

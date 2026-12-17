@@ -8,6 +8,7 @@ struct AppearanceView: View {
     @AppStorage("appearance.weight") private var weight = "regular"
     @AppStorage("player.style") private var playerStyle = PlayerLayoutStyle.classic.rawValue
     @AppStorage("player.background") private var background = "artwork"
+    @AppStorage("player.coverRounding") private var coverRounding = 0.0
     @AppStorage("player.visualizer") private var visualizer = true
     @AppStorage("player.lyricsPreview") private var lyricsPreview = true
     @State private var showAudioLab = false
@@ -53,6 +54,14 @@ struct AppearanceView: View {
                     Text("Blurred Cover").tag("blur")
                     Text("Gradient").tag("gradient")
                     Text("AMOLED black").tag("amoled")
+                }
+                HStack {
+                    Text("Cover rounding")
+                    Slider(value: $coverRounding, in: 0...28, step: 2)
+                    Text(coverRounding <= 2 ? "Full" : "\(Int(coverRounding))px")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.subtle)
+                        .frame(width: 40, alignment: .trailing)
                 }
                 Toggle("Live audio visualizer", isOn: $visualizer)
                 Toggle("Lyrics preview", isOn: $lyricsPreview)

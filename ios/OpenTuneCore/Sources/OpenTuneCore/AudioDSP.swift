@@ -107,18 +107,25 @@ public enum RemixPreset: String, CaseIterable, Identifiable, Sendable {
             next.clarityDb = 0
             next.stereoWidth = 0.35
             next.eightDEnabled = false
+            next.reverbPreset = .room
+            next.reverbMix = 0.28
+            next.reverbRoomSize = 0.55
         case .nightcore:
             next.bandGains = EqPreset.pop.gains
             next.bassBoostDb = 1.5
             next.clarityDb = 3.5
             next.stereoWidth = 0.2
             next.eightDEnabled = false
+            next.reverbPreset = .off
         case .vaporwave:
             next.bandGains = [4.0, 3.0, 1.5, 0.5, 0.0, -1.0, -2.0, -3.0, -3.5, -4.0]
             next.bassBoostDb = 4.0
             next.clarityDb = 0
             next.stereoWidth = 0.5
             next.eightDEnabled = false
+            next.reverbPreset = .plate
+            next.reverbMix = 0.38
+            next.reverbRoomSize = 0.78
         case .bassBoosted:
             next.bandGains = EqPreset.bassBoost.gains
             next.bassBoostDb = 6.5
@@ -137,7 +144,58 @@ public enum RemixPreset: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/** Persistent configuration for Audio Lab (EQ, spatial FX, and playback tuning). */
+/** Acoustic space presets for stereo reverb (matching Mochy Audio FX). */
+public enum ReverbPreset: String, CaseIterable, Identifiable, Codable, Sendable {
+    case off
+    case room
+    case studio
+    case bathroom
+    case plate
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .off: return "Off"
+        case .room: return "Room"
+        case .studio: return "Studio"
+        case .bathroom: return "Bathroom"
+        case .plate: return "Plate"
+        }
+    }
+
+    public var defaultMix: Double {
+        switch self {
+        case .off: return 0
+        case .room: return 0.35
+        case .studio: return 0.25
+        case .bathroom: return 0.55
+        case .plate: return 0.45
+        }
+    }
+
+    public var defaultRoomSize: Double {
+        switch self {
+        case .off: return 0.4
+        case .room: return 0.50
+        case .studio: return 0.38
+        case .bathroom: return 0.72
+        case .plate: return 0.82
+        }
+    }
+
+    public var damping: Double {
+        switch self {
+        case .off: return 0.5
+        case .room: return 0.45
+        case .studio: return 0.60
+        case .bathroom: return 0.18
+        case .plate: return 0.30
+        }
+    }
+}
+
+/** Persistent configuration for Audio Lab (EQ, reverb, spatial FX, and playback tuning). */
 public struct AudioLabConfig: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var bandGains: [Double]
@@ -149,6 +207,9 @@ public struct AudioLabConfig: Codable, Equatable, Sendable {
     public var eightDEnabled: Bool
     public var eightDRateHz: Double
     public var balance: Double
+    public var reverbPreset: ReverbPreset
+    public var reverbMix: Double
+    public var reverbRoomSize: Double
     public var loudnessNormalization: Bool
     public var smoothFade: Bool
 
@@ -163,6 +224,9 @@ public struct AudioLabConfig: Codable, Equatable, Sendable {
         eightDEnabled: Bool = false,
         eightDRateHz: Double = 0.18,
         balance: Double = 0,
+        reverbPreset: ReverbPreset = .off,
+        reverbMix: Double = 0.35,
+        reverbRoomSize: Double = 0.55,
         loudnessNormalization: Bool = true,
         smoothFade: Bool = true
     ) {
@@ -176,6 +240,9 @@ public struct AudioLabConfig: Codable, Equatable, Sendable {
         self.eightDEnabled = eightDEnabled
         self.eightDRateHz = Self.clamp(eightDRateHz, 0.08, 0.45)
         self.balance = Self.clamp(balance, -1, 1)
+        self.reverbPreset = reverbPreset
+        self.reverbMix = Self.clamp(reverbMix, 0, 1)
+        self.reverbRoomSize = Self.clamp(reverbRoomSize, 0.1, 1)
         self.loudnessNormalization = loudnessNormalization
         self.smoothFade = smoothFade
     }
@@ -191,6 +258,7 @@ public struct AudioLabConfig: Codable, Equatable, Sendable {
             || clarityDb > 0.05
             || stereoWidth > 0.01
             || eightDEnabled
+            || (reverbPreset != .off && reverbMix > 0.01)
             || abs(balance) > 0.01
     }
 
@@ -220,6 +288,9 @@ public struct AudioLabConfig: Codable, Equatable, Sendable {
             eightDEnabled: eightDEnabled,
             eightDRateHz: eightDRateHz,
             balance: balance,
+            reverbPreset: reverbPreset,
+            reverbMix: reverbMix,
+            reverbRoomSize: reverbRoomSize,
             loudnessNormalization: loudnessNormalization,
             smoothFade: smoothFade
         )
@@ -372,9 +443,107 @@ private struct BiquadState {
     }
 }
 
+/** Low-pass damped feedback comb filter for Schroeder/Freeverb stereo reverb. */
+private struct CombDelay {
+    var buffer: [Double]
+    var index = 0
+    var filterStore: Double = 0
+
+    init(samples: Int) {
+        buffer = [Double](repeating: 0, count: max(16, samples))
+    }
+
+    mutating func reset() {
+        for i in buffer.indices { buffer[i] = 0 }
+        index = 0
+        filterStore = 0
+    }
+
+    mutating func process(_ input: Double, feedback: Double, damp: Double) -> Double {
+        let output = buffer[index]
+        filterStore = output * (1.0 - damp) + filterStore * damp
+        buffer[index] = input + filterStore * feedback
+        index += 1
+        if index >= buffer.count { index = 0 }
+        return output
+    }
+}
+
+/** Allpass diffuser stage for smooth reverb tail. */
+private struct AllpassDelay {
+    var buffer: [Double]
+    var index = 0
+
+    init(samples: Int) {
+        buffer = [Double](repeating: 0, count: max(8, samples))
+    }
+
+    mutating func reset() {
+        for i in buffer.indices { buffer[i] = 0 }
+        index = 0
+    }
+
+    mutating func process(_ input: Double) -> Double {
+        let bufOut = buffer[index]
+        let output = -input + bufOut
+        buffer[index] = input + bufOut * 0.5
+        index += 1
+        if index >= buffer.count { index = 0 }
+        return output
+    }
+}
+
+/** Lightweight stereo reverb processor (4 parallel combs + 2 allpass per channel). */
+private final class StereoReverb {
+    private var combsL: [CombDelay] = []
+    private var combsR: [CombDelay] = []
+    private var allpassL: [AllpassDelay] = []
+    private var allpassR: [AllpassDelay] = []
+
+    init(sampleRate: Double = 44100) {
+        configure(sampleRate: sampleRate)
+    }
+
+    func configure(sampleRate: Double) {
+        let scale = max(8000, sampleRate) / 44100.0
+        let combTunings = [1116, 1277, 1422, 1617]
+        let allpassTunings = [556, 341]
+        let spread = 23
+        combsL = combTunings.map { CombDelay(samples: Int(Double($0) * scale)) }
+        combsR = combTunings.map { CombDelay(samples: Int(Double($0 + spread) * scale)) }
+        allpassL = allpassTunings.map { AllpassDelay(samples: Int(Double($0) * scale)) }
+        allpassR = allpassTunings.map { AllpassDelay(samples: Int(Double($0 + spread) * scale)) }
+    }
+
+    func reset() {
+        for i in combsL.indices { combsL[i].reset() }
+        for i in combsR.indices { combsR[i].reset() }
+        for i in allpassL.indices { allpassL[i].reset() }
+        for i in allpassR.indices { allpassR[i].reset() }
+    }
+
+    func process(left: Double, right: Double, roomSize: Double, damp: Double, mix: Double) -> (Double, Double) {
+        let feedback = 0.66 + min(1.0, max(0.0, roomSize)) * 0.25
+        let monoIn = (left + right) * 0.018
+        var outL = 0.0
+        var outR = 0.0
+        for i in combsL.indices {
+            outL += combsL[i].process(monoIn, feedback: feedback, damp: damp)
+            outR += combsR[i].process(monoIn, feedback: feedback, damp: damp)
+        }
+        for i in allpassL.indices {
+            outL = allpassL[i].process(outL)
+            outR = allpassR[i].process(outR)
+        }
+        let wet = min(1.0, max(0.0, mix))
+        let dry = 1.0 - wet * 0.35
+        return (left * dry + outL * wet, right * dry + outR * wet)
+    }
+}
+
 /**
  * Real-time stereo Float32 DSP processor:
- * 10-band EQ + Bass shelf + Clarity shelf + M/S stereo widener + 8D auto-pan + L/R balance + soft limiter.
+ * 10-band EQ + Bass shelf + Clarity shelf + M/S stereo widener + Schroeder Reverb + 8D auto-pan + L/R balance + soft limiter.
  */
 public final class AudioDSPChain {
     private var sampleRate: Double = 44100
@@ -382,6 +551,7 @@ public final class AudioDSPChain {
     private var coefficients: [BiquadCoefficients] = []
     private var leftStates: [BiquadState] = []
     private var rightStates: [BiquadState] = []
+    private let reverb = StereoReverb()
     private var eightDPhase: Double = 0
 
     public init() {}
@@ -398,6 +568,10 @@ public final class AudioDSPChain {
         self.sampleRate = max(8000, sampleRate)
         self.currentConfig = sanitized
 
+        if rateChanged {
+            reverb.configure(sampleRate: self.sampleRate)
+        }
+
         if filtersChanged {
             let next = AudioResponseCurve.filters(for: sanitized, sampleRate: self.sampleRate)
             if next.count != coefficients.count || rateChanged {
@@ -411,6 +585,7 @@ public final class AudioDSPChain {
     public func reset() {
         for i in leftStates.indices { leftStates[i].reset() }
         for i in rightStates.indices { rightStates[i].reset() }
+        reverb.reset()
         eightDPhase = 0
     }
 
@@ -421,6 +596,7 @@ public final class AudioDSPChain {
         let width = currentConfig.stereoWidth
         let panStep = currentConfig.eightDEnabled ? (2.0 * Double.pi * currentConfig.eightDRateHz / sampleRate) : 0
         let staticBal = currentConfig.balance
+        let reverbOn = currentConfig.reverbPreset != .off && currentConfig.reverbMix > 0.01
 
         for i in 0..<frames {
             var l = Double(left[i]) * preampLinear
@@ -437,6 +613,16 @@ public final class AudioDSPChain {
                 let side = 0.5 * (l - r) * (1.0 + width * 0.85)
                 l = mid + side
                 r = mid - side
+            }
+
+            if reverbOn {
+                (l, r) = reverb.process(
+                    left: l,
+                    right: r,
+                    roomSize: currentConfig.reverbRoomSize,
+                    damp: currentConfig.reverbPreset.damping,
+                    mix: currentConfig.reverbMix
+                )
             }
 
             var pan = staticBal
