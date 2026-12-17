@@ -485,25 +485,34 @@ struct ListeningRecapSheet: View {
     @EnvironmentObject private var player: Player
     @Environment(\.dismiss) private var dismiss
 
-    private var topArtists: [(name: String, count: Int, artwork: String?)] {
+    private struct ArtistStat {
+        let name: String
+        let count: Int
+        let artwork: String?
+    }
+
+    private struct SongStat {
+        let song: Song
+        let count: Int
+    }
+
+    private var topArtists: [ArtistStat] {
         var counts: [String: (count: Int, artwork: String?)] = [:]
         for r in library.listens where !r.song.artist.isEmpty {
             let cur = counts[r.song.artist]
             counts[r.song.artist] = ((cur?.count ?? 0) + 1, cur?.artwork ?? r.song.thumbnailUrl)
         }
-        return counts.map { ($0.key, $0.value.count, $0.value.artwork) }
-            .sorted { $0.count > $1.count }
-            .prefix(3)
-            .map { $0 }
+        let list = counts.map { ArtistStat(name: $0.key, count: $0.value.count, artwork: $0.value.artwork) }
+        return Array(list.sorted { $0.count > $1.count }.prefix(3))
     }
 
-    private var topSongs: [(song: Song, count: Int)] {
-        var counts: [String: (song: Song, count: Int)] = [:]
+    private var topSongs: [SongStat] {
+        var counts: [String: SongStat] = [:]
         for r in library.listens {
             let cur = counts[r.song.videoId]
-            counts[r.song.videoId] = (r.song, (cur?.count ?? 0) + 1)
+            counts[r.song.videoId] = SongStat(song: r.song, count: (cur?.count ?? 0) + 1)
         }
-        return counts.values.sorted { $0.count > $1.count }.prefix(5).map { $0 }
+        return Array(counts.values.sorted { $0.count > $1.count }.prefix(5))
     }
 
     var body: some View {
